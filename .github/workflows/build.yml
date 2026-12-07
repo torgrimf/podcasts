@@ -44,18 +44,18 @@ jobs:
         run: ./gradlew --no-daemon assembleRelease
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk "earshot-1.0.${{ github.run_number }}.apk"
+        run: cp app/build/outputs/apk/release/app-release.apk "podcasts-1.0.${{ github.run_number }}.apk"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: earshot-1.0.${{ github.run_number }}
-          path: earshot-*.apk
+          name: podcasts-1.0.${{ github.run_number }}
+          path: podcasts-*.apk
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.0.${{ github.run_number }}" earshot-*.apk \
-            --title "Earshot 1.0.${{ github.run_number }}" \
+          gh release create "v1.0.${{ github.run_number }}" podcasts-*.apk \
+            --title "Podcasts 1.0.${{ github.run_number }}" \
             --notes "Built from ${GITHUB_SHA::7}: $(git log -1 --pretty=%s)" \
             --latest

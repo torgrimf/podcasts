@@ -1,4 +1,4 @@
-# Earshot
+# Podcasts
 
 A small Material 3 Expressive podcast player for Android that plays **local audio files**. No feeds, no accounts, no network.
 
@@ -13,7 +13,7 @@ A small Material 3 Expressive podcast player for Android that plays **local audi
 
 Every push to `main` builds a signed APK and publishes it as a [release](../../releases).
 
-On the phone: open the latest release in the browser (signed in to GitHub), download `earshot-*.apk`, and open it. Allow "install unknown apps" for your browser when asked. Updates install over the top because every build is signed with the same key.
+On the phone: open the latest release in the browser (signed in to GitHub), download `podcasts-*.apk`, and open it. Allow "install unknown apps" for your browser when asked. Updates install over the top because every build is signed with the same key.
 
 To get updates automatically, use [Obtainium](https://github.com/ImranR98/Obtainium) with a GitHub personal access token (the repo is private).
 

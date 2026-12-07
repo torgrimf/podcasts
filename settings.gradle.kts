@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Earshot"
+rootProject.name = "Podcasts"
 include(":app")

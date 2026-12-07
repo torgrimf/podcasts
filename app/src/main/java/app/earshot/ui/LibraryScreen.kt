@@ -86,7 +86,7 @@ fun LibraryScreen(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             LargeTopAppBar(
-                title = { Text("Earshot", fontWeight = FontWeight.Bold) },
+                title = { Text("Podcasts", fontWeight = FontWeight.Bold) },
                 actions = {
                     if (folders.isNotEmpty()) {
                         IconButton(onClick = { vm.rescan() }, enabled = scan == null) {
