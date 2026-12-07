@@ -1,0 +1,125 @@
+package app.earshot.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.Uri
+import androidx.core.content.edit
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Small app settings. */
+object Prefs {
+    private lateinit var prefs: SharedPreferences
+
+    private val _newestFirst = MutableStateFlow<Set<String>>(emptySet())
+    /** Show ids whose episode list is sorted newest (last file name) first. */
+    val newestFirst: StateFlow<Set<String>> = _newestFirst.asStateFlow()
+
+    fun init(context: Context) {
+        prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        _newestFirst.value = prefs.getStringSet("newest_first", emptySet())!!.toSet()
+    }
+
+    var speed: Float
+        get() = prefs.getFloat("speed", 1f)
+        set(value) = prefs.edit { putFloat("speed", value) }
+
+    var folders: List<Folder>
+        get() {
+            val arr = JSONArray(prefs.getString("folders", "[]"))
+            return List(arr.length()) {
+                val o = arr.getJSONObject(it)
+                Folder(o.getString("uri"), o.getString("name"))
+            }
+        }
+        set(value) {
+            val arr = JSONArray()
+            value.forEach { arr.put(JSONObject().put("uri", it.uri).put("name", it.name)) }
+            prefs.edit { putString("folders", arr.toString()) }
+        }
+
+    fun toggleNewestFirst(showId: String) {
+        _newestFirst.update { if (showId in it) it - showId else it + showId }
+        prefs.edit { putStringSet("newest_first", _newestFirst.value) }
+    }
+}
+
+/** Remembers where you are in every episode, and which ones you've finished. */
+object ProgressStore {
+    private lateinit var prefs: SharedPreferences
+    private lateinit var meta: SharedPreferences
+
+    private val _state = MutableStateFlow<Map<String, Progress>>(emptyMap())
+    val state: StateFlow<Map<String, Progress>> = _state.asStateFlow()
+
+    fun init(context: Context) {
+        prefs = context.getSharedPreferences("progress", Context.MODE_PRIVATE)
+        meta = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
+        _state.value = prefs.all.mapNotNull { (k, v) -> (v as? String)?.let(::parse)?.let { k to it } }.toMap()
+    }
+
+    operator fun get(id: String): Progress? = _state.value[id]
+
+    /** Where to start [id] from: its saved position, or the beginning if it was finished. */
+    fun resumePosition(id: String): Long = get(id)?.takeIf { !it.played }?.positionMs ?: 0L
+
+    fun savePosition(id: String, positionMs: Long, durationMs: Long) {
+        val old = get(id)
+        val dur = if (durationMs > 0) durationMs else old?.durationMs ?: 0L
+        val finished = dur > 0 && dur - positionMs < 5_000
+        put(id, Progress(if (finished) 0 else positionMs, dur, finished || (old?.played == true && positionMs < 1_000), now()))
+    }
+
+    fun setPlayed(id: String, played: Boolean) {
+        val old = get(id)
+        put(id, Progress(0, old?.durationMs ?: 0L, played, now()))
+    }
+
+    private fun put(id: String, p: Progress) {
+        _state.update { it + (id to p) }
+        prefs.edit { putString(id, "${p.positionMs}|${p.durationMs}|${if (p.played) 1 else 0}|${p.updatedAt}") }
+    }
+
+    private fun parse(s: String): Progress? = runCatching {
+        val (a, b, c, d) = s.split('|')
+        Progress(a.toLong(), b.toLong(), c == "1", d.toLong())
+    }.getOrNull()
+
+    private fun now() = System.currentTimeMillis()
+
+    /** The last thing played, so the system can offer to resume it (e.g. from the lock screen or Bluetooth). */
+    fun setLastPlayed(item: MediaItem) {
+        val m = item.mediaMetadata
+        val o = JSONObject()
+            .put("id", item.mediaId)
+            .put("title", m.title?.toString() ?: "")
+            .put("artist", m.artist?.toString() ?: "")
+            .put("art", m.artworkUri?.toString() ?: "")
+        meta.edit { putString("last", o.toString()) }
+    }
+
+    fun lastPlayed(): MediaItem? {
+        val o = meta.getString("last", null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+        val id = o.getString("id")
+        return MediaItem.Builder()
+            .setMediaId(id)
+            .setUri(Uri.parse(id))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(o.optString("title"))
+                    .setArtist(o.optString("artist"))
+                    .setAlbumTitle(o.optString("artist"))
+                    .setArtworkUri(o.optString("art").takeIf { it.isNotEmpty() }?.let(Uri::parse))
+                    .setIsPlayable(true)
+                    .setIsBrowsable(false)
+                    .build()
+            )
+            .build()
+    }
+}
