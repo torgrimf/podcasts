@@ -50,11 +50,13 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -280,8 +282,10 @@ private fun SeekBar(state: PlayerState, onSeek: (Long) -> Unit) {
     val thumbColor = MaterialTheme.colorScheme.primary
 
     Column(Modifier.fillMaxWidth()) {
+        val sliderState = remember { SliderState() }
+        SideEffect { sliderState.value = fraction }
         Slider(
-            value = fraction,
+            state = sliderState,
             onValueChange = { dragging = it },
             onValueChangeFinished = {
                 dragging?.let { onSeek((it * duration).toLong()) }
