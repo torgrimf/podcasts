@@ -172,6 +172,7 @@ fun WavyBar(
 @Composable
 fun MiniPlayer(
     state: PlayerState,
+    title: String,
     artPath: String?,
     onExpand: () -> Unit,
     onPlayPause: () -> Unit,
@@ -193,7 +194,7 @@ fun MiniPlayer(
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        state.title,
+                        title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -229,7 +230,7 @@ fun MiniPlayer(
 }
 
 @Composable
-fun FullPlayer(state: PlayerState, artPath: String?, vm: AppViewModel, onCollapse: () -> Unit) {
+fun FullPlayer(state: PlayerState, title: String, artPath: String?, vm: AppViewModel, onCollapse: () -> Unit) {
     BackHandler(onBack = onCollapse)
     var drag by remember { mutableFloatStateOf(0f) }
     var queueOpen by remember { mutableStateOf(false) }
@@ -282,7 +283,7 @@ fun FullPlayer(state: PlayerState, artPath: String?, vm: AppViewModel, onCollaps
             Spacer(Modifier.weight(1f))
 
             Text(
-                state.title,
+                title,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -483,7 +484,7 @@ private fun QueueSheet(state: PlayerState, vm: AppViewModel, onDismiss: () -> Un
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            q.title,
+                            index[q.id]?.second?.title ?: q.title,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 2,

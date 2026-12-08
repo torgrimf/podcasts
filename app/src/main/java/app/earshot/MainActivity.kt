@@ -78,7 +78,9 @@ private fun App(vm: AppViewModel) {
     val hasMedia = player.mediaId != null
     val bottomInset = if (hasMedia) 96.dp else 0.dp
     // Prefer the show's current cover, so a newly picked one shows up right away.
-    val nowPlayingArt = player.mediaId?.let { index[it] }?.first?.artPath ?: player.artworkUri?.path
+    val nowPlaying = player.mediaId?.let { index[it] }
+    val nowPlayingArt = nowPlaying?.first?.artPath ?: player.artworkUri?.path
+    val nowPlayingTitle = nowPlaying?.second?.title ?: player.title
 
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let(vm::addFolder)
@@ -127,7 +129,7 @@ private fun App(vm: AppViewModel) {
             exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            MiniPlayer(player, nowPlayingArt, onExpand = { expanded = true }, onPlayPause = vm.player::playPause)
+            MiniPlayer(player, nowPlayingTitle, nowPlayingArt, onExpand = { expanded = true }, onPlayPause = vm.player::playPause)
         }
 
         AnimatedVisibility(
@@ -135,7 +137,7 @@ private fun App(vm: AppViewModel) {
             enter = slideInVertically { it },
             exit = slideOutVertically { it },
         ) {
-            FullPlayer(player, nowPlayingArt, vm, onCollapse = { expanded = false })
+            FullPlayer(player, nowPlayingTitle, nowPlayingArt, vm, onCollapse = { expanded = false })
         }
     }
 }

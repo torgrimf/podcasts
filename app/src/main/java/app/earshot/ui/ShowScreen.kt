@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.earshot.data.Episode
+import app.earshot.data.Prefs
 import app.earshot.data.Progress
 import app.earshot.data.Show
 
@@ -74,6 +75,7 @@ fun ShowScreen(show: Show, vm: AppViewModel, bottomInset: Dp, onBack: () -> Unit
     val newestFirst by vm.newestFirst.collectAsStateWithLifecycle()
     val player by vm.player.state.collectAsStateWithLifecycle()
     val covers by vm.customCovers.collectAsStateWithLifecycle()
+    val showDates by Prefs.showDates.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
     val pickCover = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { vm.setCover(show, it) }
@@ -144,6 +146,7 @@ fun ShowScreen(show: Show, vm: AppViewModel, bottomInset: Dp, onBack: () -> Unit
                     last = i == episodes.lastIndex,
                     onPlay = { vm.play(show, ep) },
                     onPlayFromStart = { vm.play(show, ep, fromStart = true) },
+                    showDate = showDates,
                     onSetPlayed = { vm.setPlayed(ep, it) },
                     onSetPlayedAbove = { vm.setPlayedAbove(show, ep, it) },
                     onPlayNext = { vm.playNext(show, ep) },
@@ -200,6 +203,7 @@ private fun EpisodeRow(
     last: Boolean,
     onPlay: () -> Unit,
     onPlayFromStart: () -> Unit,
+    showDate: Boolean,
     onSetPlayed: (Boolean) -> Unit,
     onSetPlayedAbove: (Boolean) -> Unit,
     onPlayNext: () -> Unit,
@@ -233,7 +237,7 @@ private fun EpisodeRow(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     listOfNotNull(
-                        formatDate(episode.modified).takeIf { it.isNotEmpty() },
+                        formatDate(episode.modified).takeIf { showDate && it.isNotEmpty() },
                         when {
                             played -> "Played"
                             progress?.inProgress == true && duration > 0 ->

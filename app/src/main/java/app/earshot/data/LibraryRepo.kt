@@ -47,11 +47,17 @@ object LibraryRepo {
     /** Shows as found on disk. */
     private val _scanned = MutableStateFlow<List<Show>>(emptyList())
 
-    /** Shows with any cover the user picked applied. */
-    val shows: StateFlow<List<Show>> = combine(_scanned, Prefs.customCovers) { list, covers ->
-        if (covers.isEmpty()) list
-        else list.map { s -> covers[s.id]?.takeIf { File(it).exists() }?.let { s.copy(artPath = it) } ?: s }
-    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+    /** Shows with the user's choices applied: picked covers, and file names as titles. */
+    val shows: StateFlow<List<Show>> =
+        combine(_scanned, Prefs.customCovers, Prefs.useFileNames) { list, covers, useFileNames ->
+            list.map { s ->
+                val cover = covers[s.id]?.takeIf { File(it).exists() }
+                val episodes = if (useFileNames) {
+                    s.episodes.map { it.copy(title = it.fileName.substringBeforeLast('.')) }
+                } else s.episodes
+                s.copy(artPath = cover ?: s.artPath, episodes = episodes)
+            }
+        }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     private val _folders = MutableStateFlow<List<Folder>>(emptyList())
     val folders: StateFlow<List<Folder>> = _folders.asStateFlow()

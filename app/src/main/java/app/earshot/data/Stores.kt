@@ -42,6 +42,14 @@ object Prefs {
     /** Headphone next/previous (e.g. swipes) jump forward/back instead of changing episode. */
     val headphoneSkips: StateFlow<Boolean> = _headphoneSkips.asStateFlow()
 
+    private val _useFileNames = MutableStateFlow(false)
+    /** Show episodes by file name instead of the title stored in the file. */
+    val useFileNames: StateFlow<Boolean> = _useFileNames.asStateFlow()
+
+    private val _showDates = MutableStateFlow(true)
+    /** Show each file's date in episode lists. */
+    val showDates: StateFlow<Boolean> = _showDates.asStateFlow()
+
     private val _covers = MutableStateFlow<Map<String, String>>(emptyMap())
     /** Show id -> path of a cover image the user picked. */
     val customCovers: StateFlow<Map<String, String>> = _covers.asStateFlow()
@@ -54,6 +62,8 @@ object Prefs {
         _skipBack.value = prefs.getInt("skip_back", 10)
         _skipForward.value = prefs.getInt("skip_forward", 30)
         _headphoneSkips.value = prefs.getBoolean("headphone_skips", true)
+        _useFileNames.value = prefs.getBoolean("use_file_names", false)
+        _showDates.value = prefs.getBoolean("show_dates", true)
         _covers.value = runCatching {
             val o = JSONObject(prefs.getString("covers", "{}")!!)
             o.keys().asSequence().associateWith { o.getString(it) }
@@ -65,6 +75,8 @@ object Prefs {
     fun setSkipBack(seconds: Int) { _skipBack.value = seconds; prefs.edit { putInt("skip_back", seconds) } }
     fun setSkipForward(seconds: Int) { _skipForward.value = seconds; prefs.edit { putInt("skip_forward", seconds) } }
     fun setHeadphoneSkips(value: Boolean) { _headphoneSkips.value = value; prefs.edit { putBoolean("headphone_skips", value) } }
+    fun setUseFileNames(value: Boolean) { _useFileNames.value = value; prefs.edit { putBoolean("use_file_names", value) } }
+    fun setShowDates(value: Boolean) { _showDates.value = value; prefs.edit { putBoolean("show_dates", value) } }
 
     fun setCustomCover(showId: String, path: String?) {
         _covers.update { if (path == null) it - showId else it + (showId to path) }

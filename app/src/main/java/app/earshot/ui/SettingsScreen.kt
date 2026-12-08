@@ -49,6 +49,8 @@ fun SettingsScreen(bottomInset: Dp, onBack: () -> Unit) {
     val back by Prefs.skipBackSeconds.collectAsStateWithLifecycle()
     val forward by Prefs.skipForwardSeconds.collectAsStateWithLifecycle()
     val headphoneSkips by Prefs.headphoneSkips.collectAsStateWithLifecycle()
+    val useFileNames by Prefs.useFileNames.collectAsStateWithLifecycle()
+    val showDates by Prefs.showDates.collectAsStateWithLifecycle()
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
@@ -90,6 +92,27 @@ fun SettingsScreen(bottomInset: Dp, onBack: () -> Unit) {
                         subtitle = "Black background in dark mode. Saves battery on OLED screens.",
                         checked = amoled,
                         onChange = Prefs::setAmoled,
+                    )
+                },
+            )
+
+            Spacer(Modifier.height(16.dp))
+            SectionTitle("Episodes", Modifier.padding(start = 8.dp))
+            Group(
+                {
+                    SwitchRow(
+                        title = "Use file names as titles",
+                        subtitle = "Show each file's name instead of the title stored inside it.",
+                        checked = useFileNames,
+                        onChange = Prefs::setUseFileNames,
+                    )
+                },
+                {
+                    SwitchRow(
+                        title = "Show file dates",
+                        subtitle = "The date a file was last changed on your phone, which is often not when the episode came out.",
+                        checked = showDates,
+                        onChange = Prefs::setShowDates,
                     )
                 },
             )
