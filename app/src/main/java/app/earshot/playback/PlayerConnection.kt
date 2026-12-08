@@ -27,7 +27,12 @@ data class PlayerState(
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val speed: Float = 1f,
+    /** Everything in the player's playlist; [index] is the one playing. */
+    val queue: List<QueueItem> = emptyList(),
+    val index: Int = 0,
 )
+
+data class QueueItem(val id: String, val title: String, val artist: String, val artworkUri: Uri?)
 
 /** Talks to [PlaybackService] through a MediaController and exposes its state to the UI. */
 class PlayerConnection(context: Context, scope: CoroutineScope) {
@@ -75,6 +80,16 @@ class PlayerConnection(context: Context, scope: CoroutineScope) {
             positionMs = c.currentPosition.coerceAtLeast(0),
             durationMs = c.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0,
             speed = c.playbackParameters.speed,
+            queue = List(c.mediaItemCount) { i ->
+                val q = c.getMediaItemAt(i)
+                QueueItem(
+                    id = q.mediaId,
+                    title = q.mediaMetadata.title?.toString() ?: "",
+                    artist = q.mediaMetadata.artist?.toString() ?: "",
+                    artworkUri = q.mediaMetadata.artworkUri,
+                )
+            },
+            index = c.currentMediaItemIndex,
         )
     }
 
@@ -103,6 +118,14 @@ class PlayerConnection(context: Context, scope: CoroutineScope) {
     fun seekBack() = withController { it.seekBack(); refresh() }
     fun seekForward() = withController { it.seekForward(); refresh() }
     fun setSpeed(speed: Float) = withController { it.setPlaybackSpeed(speed); refresh() }
+
+    fun jumpTo(index: Int, positionMs: Long) = withController { it.seekTo(index, positionMs); it.play(); refresh() }
+    fun removeAt(index: Int) = withController { it.removeMediaItem(index); refresh() }
+    fun addNext(item: MediaItem) = withController { c ->
+        c.addMediaItem((c.currentMediaItemIndex + 1).coerceAtMost(c.mediaItemCount), item)
+        refresh()
+    }
+    fun addToEnd(item: MediaItem) = withController { it.addMediaItem(item); refresh() }
 
     fun release() {
         MediaController.releaseFuture(future)

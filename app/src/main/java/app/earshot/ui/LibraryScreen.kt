@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -74,6 +75,7 @@ fun LibraryScreen(
     bottomInset: Dp,
     onOpenShow: (Show) -> Unit,
     onAddFolder: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val shows by vm.shows.collectAsStateWithLifecycle()
     val folders by vm.folders.collectAsStateWithLifecycle()
@@ -95,6 +97,9 @@ fun LibraryScreen(
                         IconButton(onClick = { foldersOpen = true }) {
                             Icon(Icons.Rounded.FolderOpen, "Folders")
                         }
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Rounded.Settings, "Settings")
                     }
                 },
                 scrollBehavior = scroll,

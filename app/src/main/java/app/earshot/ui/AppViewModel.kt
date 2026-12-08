@@ -11,6 +11,7 @@ import app.earshot.data.Prefs
 import app.earshot.data.ProgressStore
 import app.earshot.data.Show
 import app.earshot.data.toMediaItem
+import app.earshot.playback.Playback
 import app.earshot.playback.PlayerConnection
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
@@ -23,6 +24,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val scan = LibraryRepo.scan
     val progress = ProgressStore.state
     val newestFirst = Prefs.newestFirst
+    val customCovers = Prefs.customCovers
     val player = PlayerConnection(app, viewModelScope)
 
     /** Episode id -> (show, episode), for finding what's playing. */
@@ -40,6 +42,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun addFolder(uri: Uri) = viewModelScope.launch { LibraryRepo.addFolder(uri) }
     fun removeFolder(folder: Folder) = viewModelScope.launch { LibraryRepo.removeFolder(folder) }
     fun rescan() = viewModelScope.launch { LibraryRepo.rescan() }
+
+    fun setCover(show: Show, uri: Uri?) = viewModelScope.launch { LibraryRepo.setCustomCover(show.id, uri) }
 
     fun orderedEpisodes(show: Show): List<Episode> =
         if (show.id in newestFirst.value) show.episodes.reversed() else show.episodes
@@ -63,6 +67,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         player.play((listOf(episode) + rest).map { it.toMediaItem(show) }, start)
     }
 
+    fun playNext(show: Show, episode: Episode) {
+        if (player.state.value.mediaId == null) play(show, episode) else player.addNext(episode.toMediaItem(show))
+    }
+
+    fun addToQueue(show: Show, episode: Episode) {
+        if (player.state.value.mediaId == null) play(show, episode) else player.addToEnd(episode.toMediaItem(show))
+    }
+
+    fun jumpTo(queueIndex: Int) {
+        val s = player.state.value
+        val target = s.queue.getOrNull(queueIndex) ?: return
+        s.mediaId?.let { ProgressStore.savePosition(it, s.positionMs, s.durationMs) }
+        player.jumpTo(queueIndex, ProgressStore.resumePosition(target.id))
+    }
+
+    fun removeFromQueue(queueIndex: Int) = player.removeAt(queueIndex)
+
+    /** The next thing in the queue, or else the episode after this one in its show. */
+    fun next() {
+        if (Playback.skipToNextInQueue()) return
+        val s = player.state.value
+        val (show, ep) = s.mediaId?.let { index.value[it] } ?: return
+        val ordered = orderedEpisodes(show)
+        val following = ordered.getOrNull(ordered.indexOfFirst { it.id == ep.id } + 1) ?: return
+        s.mediaId?.let { ProgressStore.savePosition(it, s.positionMs, s.durationMs) }
+        play(show, following)
+    }
+
+    fun hasNext(): Boolean {
+        val s = player.state.value
+        if (s.index < s.queue.lastIndex) return true
+        val (show, ep) = s.mediaId?.let { index.value[it] } ?: return false
+        return orderedEpisodes(show).lastOrNull()?.id != ep.id
+    }
+
     /** The episode to pick up for a show: the one in progress, else the next unplayed one. */
     fun nextUp(show: Show): Episode? {
         val p = progress.value
@@ -73,6 +112,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setPlayed(episode: Episode, played: Boolean) = ProgressStore.setPlayed(episode.id, played)
+
+    /** Marks every episode listed above [episode] (in the current order) as played or unplayed. */
+    fun setPlayedAbove(show: Show, episode: Episode, played: Boolean) {
+        val ordered = orderedEpisodes(show)
+        val idx = ordered.indexOfFirst { it.id == episode.id }
+        if (idx > 0) ProgressStore.setPlayed(ordered.take(idx).map { it.id }, played)
+    }
 
     fun setSpeed(speed: Float) {
         Prefs.speed = speed

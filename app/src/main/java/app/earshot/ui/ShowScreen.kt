@@ -1,5 +1,8 @@
 package app.earshot.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +23,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.QueuePlayNext
+import androidx.compose.material.icons.rounded.RemoveDone
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -33,7 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -64,6 +73,11 @@ fun ShowScreen(show: Show, vm: AppViewModel, bottomInset: Dp, onBack: () -> Unit
     val progress by vm.progress.collectAsStateWithLifecycle()
     val newestFirst by vm.newestFirst.collectAsStateWithLifecycle()
     val player by vm.player.state.collectAsStateWithLifecycle()
+    val covers by vm.customCovers.collectAsStateWithLifecycle()
+    var menuOpen by remember { mutableStateOf(false) }
+    val pickCover = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let { vm.setCover(show, it) }
+    }
     val episodes = remember(show, newestFirst) { vm.orderedEpisodes(show) }
     val listState = rememberLazyListState()
     val scrolledPastHeader by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
@@ -78,6 +92,26 @@ fun ShowScreen(show: Show, vm: AppViewModel, bottomInset: Dp, onBack: () -> Unit
                 actions = {
                     IconButton(onClick = { vm.toggleOrder(show) }) {
                         Icon(Icons.Rounded.SwapVert, if (show.id in newestFirst) "Sort oldest first" else "Sort newest first")
+                    }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Change cover") },
+                                leadingIcon = { Icon(Icons.Rounded.Image, null) },
+                                onClick = {
+                                    menuOpen = false
+                                    pickCover.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                            )
+                            if (show.id in covers) {
+                                DropdownMenuItem(
+                                    text = { Text("Use original cover") },
+                                    leadingIcon = { Icon(Icons.Rounded.Replay, null) },
+                                    onClick = { menuOpen = false; vm.setCover(show, null) },
+                                )
+                            }
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -111,6 +145,9 @@ fun ShowScreen(show: Show, vm: AppViewModel, bottomInset: Dp, onBack: () -> Unit
                     onPlay = { vm.play(show, ep) },
                     onPlayFromStart = { vm.play(show, ep, fromStart = true) },
                     onSetPlayed = { vm.setPlayed(ep, it) },
+                    onSetPlayedAbove = { vm.setPlayedAbove(show, ep, it) },
+                    onPlayNext = { vm.playNext(show, ep) },
+                    onAddToQueue = { vm.addToQueue(show, ep) },
                 )
             }
         }
@@ -164,6 +201,9 @@ private fun EpisodeRow(
     onPlay: () -> Unit,
     onPlayFromStart: () -> Unit,
     onSetPlayed: (Boolean) -> Unit,
+    onSetPlayedAbove: (Boolean) -> Unit,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val top = if (first) 28.dp else 6.dp
@@ -208,8 +248,14 @@ private fun EpisodeRow(
                 val fraction = livePosition ?: progress?.takeIf { it.inProgress }?.fraction
                 if (fraction != null) {
                     Spacer(Modifier.height(10.dp))
-                    if (isPlaying) {
-                        LinearWavyProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(0.7f))
+                    if (isCurrent) {
+                        WavyBar(
+                            fraction = fraction,
+                            playing = isPlaying,
+                            height = 10.dp,
+                            stroke = 3.dp,
+                            modifier = Modifier.fillMaxWidth(0.7f),
+                        )
                     } else {
                         LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(0.7f))
                     }
@@ -232,11 +278,37 @@ private fun EpisodeRow(
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (!isCurrent) {
+                DropdownMenuItem(
+                    text = { Text("Play next") },
+                    leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, null) },
+                    onClick = { menu = false; onPlayNext() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Add to queue") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                    onClick = { menu = false; onAddToQueue() },
+                )
+                HorizontalDivider()
+            }
             DropdownMenuItem(
                 text = { Text(if (played) "Mark as unplayed" else "Mark as played") },
                 leadingIcon = { Icon(Icons.Rounded.Check, null) },
                 onClick = { menu = false; onSetPlayed(!played) },
             )
+            if (!first) {
+                DropdownMenuItem(
+                    text = { Text("Mark all above as played") },
+                    leadingIcon = { Icon(Icons.Rounded.DoneAll, null) },
+                    onClick = { menu = false; onSetPlayedAbove(true) },
+                )
+                DropdownMenuItem(
+                    text = { Text("Mark all above as unplayed") },
+                    leadingIcon = { Icon(Icons.Rounded.RemoveDone, null) },
+                    onClick = { menu = false; onSetPlayedAbove(false) },
+                )
+            }
+            HorizontalDivider()
             DropdownMenuItem(
                 text = { Text("Play from beginning") },
                 leadingIcon = { Icon(Icons.Rounded.Replay, null) },

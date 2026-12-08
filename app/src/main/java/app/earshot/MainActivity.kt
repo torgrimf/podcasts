@@ -1,7 +1,9 @@
 package app.earshot
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -21,6 +23,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,7 +38,9 @@ import app.earshot.ui.EarshotTheme
 import app.earshot.ui.FullPlayer
 import app.earshot.ui.LibraryScreen
 import app.earshot.ui.MiniPlayer
+import app.earshot.ui.SettingsScreen
 import app.earshot.ui.ShowScreen
+import app.earshot.ui.appInDarkTheme
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -43,6 +49,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            // Status/navigation bar icons follow the app's theme setting, not just the system.
+            val dark = appInDarkTheme()
+            LaunchedEffect(dark) {
+                val style = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
             EarshotTheme {
                 Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                     App(vm)
@@ -52,44 +64,60 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@androidx.compose.runtime.Composable
+private const val LIBRARY = "library"
+private const val SETTINGS = "settings"
+
+@Composable
 private fun App(vm: AppViewModel) {
     val shows by vm.shows.collectAsStateWithLifecycle()
+    val index by vm.index.collectAsStateWithLifecycle()
     val player by vm.player.state.collectAsStateWithLifecycle()
     var openShowId by rememberSaveable { mutableStateOf<String?>(null) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val hasMedia = player.mediaId != null
     val bottomInset = if (hasMedia) 96.dp else 0.dp
+    // Prefer the show's current cover, so a newly picked one shows up right away.
+    val nowPlayingArt = player.mediaId?.let { index[it] }?.first?.artPath ?: player.artworkUri?.path
 
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let(vm::addFolder)
     }
 
     val openShow = shows.firstOrNull { it.id == openShowId }
-    BackHandler(enabled = openShow != null && !expanded) { openShowId = null }
+    val screen = when {
+        settingsOpen -> SETTINGS
+        openShow != null -> openShow.id
+        else -> LIBRARY
+    }
+    BackHandler(enabled = screen != LIBRARY && !expanded) {
+        if (settingsOpen) settingsOpen = false else openShowId = null
+    }
 
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(
-            targetState = openShow,
+            targetState = screen,
             transitionSpec = {
-                if (targetState != null) {
+                if (targetState != LIBRARY) {
                     (slideInHorizontally { it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 8 } + fadeOut())
                 } else {
                     (slideInHorizontally { -it / 8 } + fadeIn()) togetherWith (slideOutHorizontally { it / 4 } + fadeOut())
                 }
             },
-            contentKey = { it?.id },
             label = "screens",
-        ) { show ->
-            if (show == null) {
-                LibraryScreen(
+        ) { target ->
+            when (target) {
+                LIBRARY -> LibraryScreen(
                     vm = vm,
                     bottomInset = bottomInset,
                     onOpenShow = { openShowId = it.id },
                     onAddFolder = { pickFolder.launch(null) },
+                    onOpenSettings = { settingsOpen = true },
                 )
-            } else {
-                ShowScreen(show, vm, bottomInset, onBack = { openShowId = null })
+                SETTINGS -> SettingsScreen(bottomInset, onBack = { settingsOpen = false })
+                else -> shows.firstOrNull { it.id == target }?.let { show ->
+                    ShowScreen(show, vm, bottomInset, onBack = { openShowId = null })
+                }
             }
         }
 
@@ -99,7 +127,7 @@ private fun App(vm: AppViewModel) {
             exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            MiniPlayer(player, onExpand = { expanded = true }, onPlayPause = vm.player::playPause)
+            MiniPlayer(player, nowPlayingArt, onExpand = { expanded = true }, onPlayPause = vm.player::playPause)
         }
 
         AnimatedVisibility(
@@ -107,7 +135,7 @@ private fun App(vm: AppViewModel) {
             enter = slideInVertically { it },
             exit = slideOutVertically { it },
         ) {
-            FullPlayer(player, vm, onCollapse = { expanded = false })
+            FullPlayer(player, nowPlayingArt, vm, onCollapse = { expanded = false })
         }
     }
 }

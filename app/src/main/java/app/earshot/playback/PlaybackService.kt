@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -14,15 +15,16 @@ import androidx.media3.session.MediaSessionService
 import app.earshot.MainActivity
 import app.earshot.data.Prefs
 import app.earshot.data.ProgressStore
-import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -44,22 +46,9 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
-            .setSeekBackIncrementMs(SEEK_BACK_MS)
-            .setSeekForwardIncrementMs(SEEK_FORWARD_MS)
             .build()
         player.setPlaybackSpeed(Prefs.speed)
         player.addListener(listener)
-
-        val back = CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
-            .setDisplayName("Back 10 seconds")
-            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
-            .setSlots(CommandButton.SLOT_BACK)
-            .build()
-        val forward = CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30)
-            .setDisplayName("Forward 30 seconds")
-            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
-            .setSlots(CommandButton.SLOT_FORWARD)
-            .build()
 
         val open = PendingIntent.getActivity(
             this, 0,
@@ -67,14 +56,20 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        session = MediaSession.Builder(this, player)
+        session = MediaSession.Builder(this, SessionPlayer(player))
             .setCallback(Callback())
-            .setMediaButtonPreferences(ImmutableList.of(back, forward))
+            .setMediaButtonPreferences(skipButtons(Prefs.skipBackSeconds.value, Prefs.skipForwardSeconds.value))
             .setSessionActivity(open)
             .build()
 
-        Sleep.player = player
+        Playback.exo = player
 
+        // Keep the notification's skip buttons in step with the settings.
+        scope.launch {
+            combine(Prefs.skipBackSeconds, Prefs.skipForwardSeconds, ::Pair).collect { (back, fwd) ->
+                session?.setMediaButtonPreferences(skipButtons(back, fwd))
+            }
+        }
         scope.launch {
             while (isActive) {
                 delay(5_000)
@@ -87,8 +82,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         save()
-        Sleep.cancel()
-        Sleep.player = null
+        Playback.cancelSleep()
+        Playback.exo = null
         scope.cancel()
         session?.run {
             player.release()
@@ -105,6 +100,35 @@ class PlaybackService : MediaSessionService() {
         ProgressStore.savePosition(item.mediaId, player.currentPosition, dur)
     }
 
+    private fun skipButtons(backSeconds: Int, forwardSeconds: Int): List<CommandButton> {
+        val backIcon = when (backSeconds) {
+            5 -> CommandButton.ICON_SKIP_BACK_5
+            10 -> CommandButton.ICON_SKIP_BACK_10
+            15 -> CommandButton.ICON_SKIP_BACK_15
+            30 -> CommandButton.ICON_SKIP_BACK_30
+            else -> CommandButton.ICON_SKIP_BACK
+        }
+        val forwardIcon = when (forwardSeconds) {
+            5 -> CommandButton.ICON_SKIP_FORWARD_5
+            10 -> CommandButton.ICON_SKIP_FORWARD_10
+            15 -> CommandButton.ICON_SKIP_FORWARD_15
+            30 -> CommandButton.ICON_SKIP_FORWARD_30
+            else -> CommandButton.ICON_SKIP_FORWARD
+        }
+        return listOf(
+            CommandButton.Builder(backIcon)
+                .setDisplayName("Back $backSeconds seconds")
+                .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+                .setSlots(CommandButton.SLOT_BACK)
+                .build(),
+            CommandButton.Builder(forwardIcon)
+                .setDisplayName("Forward $forwardSeconds seconds")
+                .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+                .setSlots(CommandButton.SLOT_FORWARD)
+                .build(),
+        )
+    }
+
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = save()
 
@@ -112,9 +136,12 @@ class PlaybackService : MediaSessionService() {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 // The previous episode played to the end.
                 currentId?.let { ProgressStore.setPlayed(it, true) }
+            }
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
+                // Moving to another episode in the queue: pick it up where you left it.
                 mediaItem?.let { item ->
                     val pos = ProgressStore.resumePosition(item.mediaId)
-                    if (pos > 0) player.seekTo(pos)
+                    if (pos > 0 && player.currentPosition < 1_000) player.seekTo(pos)
                 }
             }
             currentId = mediaItem?.mediaId
@@ -130,9 +157,50 @@ class PlaybackService : MediaSessionService() {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                 // "Sleep at end of episode" fired.
-                Sleep.cancel()
+                Playback.cancelSleep()
             }
         }
+    }
+
+    /**
+     * What the outside world (notification, lock screen, headphones, watch) controls.
+     * Skips use the lengths from settings, and next/previous can be turned into skips so
+     * headphone swipes don't change the episode.
+     */
+    private class SessionPlayer(player: Player) : ForwardingPlayer(player) {
+        private val skipCommands = intArrayOf(
+            COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+        )
+        private val remap get() = Prefs.headphoneSkips.value
+
+        override fun getSeekBackIncrement(): Long = Prefs.skipBackSeconds.value * 1000L
+        override fun getSeekForwardIncrement(): Long = Prefs.skipForwardSeconds.value * 1000L
+
+        override fun seekBack() {
+            val p = wrappedPlayer
+            p.seekTo((p.currentPosition - seekBackIncrement).coerceAtLeast(0))
+        }
+
+        override fun seekForward() {
+            val p = wrappedPlayer
+            val target = p.currentPosition + seekForwardIncrement
+            val dur = p.duration
+            p.seekTo(if (dur != C.TIME_UNSET) target.coerceAtMost(dur) else target)
+        }
+
+        override fun seekToNext() = if (remap) seekForward() else super.seekToNext()
+        override fun seekToNextMediaItem() = if (remap) seekForward() else super.seekToNextMediaItem()
+        override fun seekToPrevious() = if (remap) seekBack() else super.seekToPrevious()
+        override fun seekToPreviousMediaItem() = if (remap) seekBack() else super.seekToPreviousMediaItem()
+
+        override fun getAvailableCommands(): Player.Commands {
+            val base = super.getAvailableCommands()
+            return if (remap) base.buildUpon().addAll(*skipCommands).build() else base
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean =
+            (remap && command in skipCommands) || super.isCommandAvailable(command)
     }
 
     private inner class Callback : MediaSession.Callback {
@@ -160,48 +228,59 @@ class PlaybackService : MediaSessionService() {
             )
         }
     }
-
-    companion object {
-        const val SEEK_BACK_MS = 10_000L
-        const val SEEK_FORWARD_MS = 30_000L
-    }
 }
 
-/** Sleep timer. Lives alongside the player so it keeps working with the app closed. */
-object Sleep {
-    internal var player: ExoPlayer? = null
+/**
+ * Direct access to the player for things only this app does: a real "next episode"
+ * (headphone next is turned into a skip) and the sleep timer, which keeps working with
+ * the app closed.
+ */
+object Playback {
+    internal var exo: ExoPlayer? = null
     private val scope = MainScope()
-    private var job: kotlinx.coroutines.Job? = null
+    private var job: Job? = null
+
+    /** Moves to the next item in the queue. Returns false when there is none. */
+    fun skipToNextInQueue(): Boolean {
+        val p = exo ?: return false
+        if (!p.hasNextMediaItem()) return false
+        p.currentMediaItem?.let { item ->
+            val dur = p.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+            ProgressStore.savePosition(item.mediaId, p.currentPosition, dur)
+        }
+        p.seekToNextMediaItem()
+        return true
+    }
 
     /** Epoch millis when playback will pause, or [END_OF_EPISODE], or null when off. */
-    private val _endsAt = MutableStateFlow<Long?>(null)
-    val endsAt: StateFlow<Long?> = _endsAt.asStateFlow()
+    private val _sleepEndsAt = MutableStateFlow<Long?>(null)
+    val sleepEndsAt: StateFlow<Long?> = _sleepEndsAt.asStateFlow()
 
     const val END_OF_EPISODE = -1L
 
-    fun start(minutes: Int) {
-        cancel()
-        val p = player ?: return
+    fun sleepIn(minutes: Int) {
+        cancelSleep()
+        val p = exo ?: return
         val end = System.currentTimeMillis() + minutes * 60_000L
-        _endsAt.value = end
+        _sleepEndsAt.value = end
         job = scope.launch {
             delay(end - System.currentTimeMillis())
             p.pause()
-            _endsAt.value = null
+            _sleepEndsAt.value = null
         }
     }
 
-    fun endOfEpisode() {
-        cancel()
-        val p = player ?: return
+    fun sleepAtEndOfEpisode() {
+        cancelSleep()
+        val p = exo ?: return
         p.pauseAtEndOfMediaItems = true
-        _endsAt.value = END_OF_EPISODE
+        _sleepEndsAt.value = END_OF_EPISODE
     }
 
-    fun cancel() {
+    fun cancelSleep() {
         job?.cancel()
         job = null
-        player?.pauseAtEndOfMediaItems = false
-        _endsAt.value = null
+        exo?.pauseAtEndOfMediaItems = false
+        _sleepEndsAt.value = null
     }
 }

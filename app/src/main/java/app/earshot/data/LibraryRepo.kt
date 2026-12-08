@@ -9,10 +9,15 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -37,8 +42,16 @@ object LibraryRepo {
     private val mutex = Mutex()
     private var loaded = false
 
-    private val _shows = MutableStateFlow<List<Show>>(emptyList())
-    val shows: StateFlow<List<Show>> = _shows.asStateFlow()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Shows as found on disk. */
+    private val _scanned = MutableStateFlow<List<Show>>(emptyList())
+
+    /** Shows with any cover the user picked applied. */
+    val shows: StateFlow<List<Show>> = combine(_scanned, Prefs.customCovers) { list, covers ->
+        if (covers.isEmpty()) list
+        else list.map { s -> covers[s.id]?.takeIf { File(it).exists() }?.let { s.copy(artPath = it) } ?: s }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     private val _folders = MutableStateFlow<List<Folder>>(emptyList())
     val folders: StateFlow<List<Folder>> = _folders.asStateFlow()
@@ -60,7 +73,7 @@ object LibraryRepo {
     suspend fun loadCache() = withContext(Dispatchers.IO) {
         if (loaded) return@withContext
         loaded = true
-        if (_shows.value.isEmpty()) runCatching { _shows.value = readLibrary(JSONArray(libraryFile.readText())) }
+        if (_scanned.value.isEmpty()) runCatching { _scanned.value = readLibrary(JSONArray(libraryFile.readText())) }
     }
 
     suspend fun addFolder(uri: Uri) {
@@ -91,7 +104,7 @@ object LibraryRepo {
                 _scan.value = ScanState(0, 0)
                 try {
                     val shows = scanAll()
-                    _shows.value = shows
+                    _scanned.value = shows
                     libraryFile.writeText(writeLibrary(shows).toString())
                 } catch (e: Exception) {
                     Log.e(TAG, "scan failed", e)
@@ -100,6 +113,23 @@ object LibraryRepo {
                 }
             }
         }
+    }
+
+    /** Uses the image at [uri] as the cover for [showId]; null goes back to the one from the folder. */
+    suspend fun setCustomCover(showId: String, uri: Uri?) = withContext(Dispatchers.IO) {
+        val old = Prefs.customCovers.value[showId]
+        if (uri == null) {
+            Prefs.setCustomCover(showId, null)
+        } else {
+            val bytes = runCatching { app.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                ?: return@withContext
+            val bmp = decodeScaled(bytes, 1024) ?: return@withContext
+            val file = File(artDir, "custom-${sha1(showId)}-${System.currentTimeMillis()}.jpg")
+            runCatching { file.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
+                .onFailure { return@withContext }
+            Prefs.setCustomCover(showId, file.path)
+        }
+        old?.let { File(it).delete() }
     }
 
     // ---- scanning ----

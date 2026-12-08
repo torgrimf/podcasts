@@ -21,9 +21,56 @@ object Prefs {
     /** Show ids whose episode list is sorted newest (last file name) first. */
     val newestFirst: StateFlow<Set<String>> = _newestFirst.asStateFlow()
 
+    const val THEME_SYSTEM = 0
+    const val THEME_LIGHT = 1
+    const val THEME_DARK = 2
+
+    private val _theme = MutableStateFlow(THEME_SYSTEM)
+    val theme: StateFlow<Int> = _theme.asStateFlow()
+
+    private val _amoled = MutableStateFlow(false)
+    /** Pure black backgrounds in dark mode. */
+    val amoled: StateFlow<Boolean> = _amoled.asStateFlow()
+
+    private val _skipBack = MutableStateFlow(10)
+    val skipBackSeconds: StateFlow<Int> = _skipBack.asStateFlow()
+
+    private val _skipForward = MutableStateFlow(30)
+    val skipForwardSeconds: StateFlow<Int> = _skipForward.asStateFlow()
+
+    private val _headphoneSkips = MutableStateFlow(true)
+    /** Headphone next/previous (e.g. swipes) jump forward/back instead of changing episode. */
+    val headphoneSkips: StateFlow<Boolean> = _headphoneSkips.asStateFlow()
+
+    private val _covers = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** Show id -> path of a cover image the user picked. */
+    val customCovers: StateFlow<Map<String, String>> = _covers.asStateFlow()
+
     fun init(context: Context) {
         prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
         _newestFirst.value = prefs.getStringSet("newest_first", emptySet())!!.toSet()
+        _theme.value = prefs.getInt("theme", THEME_SYSTEM)
+        _amoled.value = prefs.getBoolean("amoled", false)
+        _skipBack.value = prefs.getInt("skip_back", 10)
+        _skipForward.value = prefs.getInt("skip_forward", 30)
+        _headphoneSkips.value = prefs.getBoolean("headphone_skips", true)
+        _covers.value = runCatching {
+            val o = JSONObject(prefs.getString("covers", "{}")!!)
+            o.keys().asSequence().associateWith { o.getString(it) }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun setTheme(value: Int) { _theme.value = value; prefs.edit { putInt("theme", value) } }
+    fun setAmoled(value: Boolean) { _amoled.value = value; prefs.edit { putBoolean("amoled", value) } }
+    fun setSkipBack(seconds: Int) { _skipBack.value = seconds; prefs.edit { putInt("skip_back", seconds) } }
+    fun setSkipForward(seconds: Int) { _skipForward.value = seconds; prefs.edit { putInt("skip_forward", seconds) } }
+    fun setHeadphoneSkips(value: Boolean) { _headphoneSkips.value = value; prefs.edit { putBoolean("headphone_skips", value) } }
+
+    fun setCustomCover(showId: String, path: String?) {
+        _covers.update { if (path == null) it - showId else it + (showId to path) }
+        val o = JSONObject()
+        _covers.value.forEach { (k, v) -> o.put(k, v) }
+        prefs.edit { putString("covers", o.toString()) }
     }
 
     var speed: Float
@@ -81,10 +128,31 @@ object ProgressStore {
         put(id, Progress(0, old?.durationMs ?: 0L, played, now()))
     }
 
+    /**
+     * Marks several episodes at once. Marking as unplayed only touches finished episodes,
+     * so ones you're partway through keep their place.
+     */
+    fun setPlayed(ids: Collection<String>, played: Boolean) {
+        val t = now()
+        val changes = ids.mapNotNull { id ->
+            val old = get(id)
+            when {
+                played -> id to Progress(0, old?.durationMs ?: 0L, true, t)
+                old?.played == true -> id to Progress(0, old.durationMs, false, t)
+                else -> null
+            }
+        }.toMap()
+        if (changes.isEmpty()) return
+        _state.update { it + changes }
+        prefs.edit { changes.forEach { (id, p) -> putString(id, encode(p)) } }
+    }
+
     private fun put(id: String, p: Progress) {
         _state.update { it + (id to p) }
-        prefs.edit { putString(id, "${p.positionMs}|${p.durationMs}|${if (p.played) 1 else 0}|${p.updatedAt}") }
+        prefs.edit { putString(id, encode(p)) }
     }
+
+    private fun encode(p: Progress) = "${p.positionMs}|${p.durationMs}|${if (p.played) 1 else 0}|${p.updatedAt}"
 
     private fun parse(s: String): Progress? = runCatching {
         val (a, b, c, d) = s.split('|')
